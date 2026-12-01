@@ -1,0 +1,651 @@
+---
+title: "behav_GLM"
+output: html_document
+---
+
+#start up
+```{r, SETTINGS-knitr, include=FALSE}
+stopifnot(require(knitr))
+options(width = 90)
+opts_chunk$set(
+  cache = TRUE,
+  comment = NA,
+  message = FALSE,
+  warning = FALSE
+)
+```
+
+#Load required packages
+```{r}
+library(plyr)
+library(rethinking)
+library(bayestestR)
+options(mc.cores = parallel::detectCores())
+library(readr)
+library(tidyr)
+library(Hmisc)
+library(RColorBrewer)
+library(reshape2)
+library(dplyr)
+
+library(ggplot2)
+library(posterior)
+```
+
+#Settings
+```{r}
+phase = 2 #prior learning or transfer phase analysis
+iterations = 4000 #how many total samples in MCMC
+warmup_samples = 1000 #how many warmup samples in MCMC
+rope = c(.45, .55) #lower and upper bound of region of practical equivalence
+show_trace = 0 #show trace and trankplots for model convergence assessment
+
+```
+
+#Load the data
+```{r}
+code_dir <- getwd()
+setwd(code_dir)
+
+data_path = paste(code_dir,"/data/", sep = "") 
+plot_path = paste(code_dir,"/plots/", sep = "") 
+
+#load data from each phase separately
+if (phase == 1) {
+  ds <- read.csv(paste(data_path,"joint_prior_aggregate_data_file_MEG.csv", sep = ""))  
+  
+} else if (phase ==2) {
+  ds <- read.csv(paste(data_path,"joint_trans_aggregate_data_file_MEG.csv", sep = ""))
+}
+
+ds[,'SubID']<-factor(ds[,'SubID'])
+head(ds, 10)
+
+
+#prepare joint data set for transfer learning, HI and LOW performers
+all_ds_HI <- read.csv(paste(data_path,"joint_trans_aggregate_data_file_MEG_HI.csv", sep = ""))
+all_ds_HI[,'phase'] <- c(rep(1, nrow(all_ds_HI)))
+
+all_ds_LO <- read.csv(paste(data_path,"joint_trans_aggregate_data_file_MEG_LO.csv", sep = ""))
+all_ds_LO[,'phase'] <- c(rep(2, nrow(all_ds_LO)))
+
+all_ds_HI[,'SubID']<-factor(all_ds_HI[,'SubID'])
+all_ds_LO[,'SubID']<-factor(all_ds_LO[,'SubID'])
+
+#recode probe type
+all_ds_HI$probe_type_rec <- recode(all_ds_HI$probe_type, `-0.5` = 1, `0.5` = 2)
+all_ds_LO$probe_type_rec <- recode(all_ds_LO$probe_type, `-0.5` = 1, `0.5` = 2)
+
+#make variable coding for each probe type in each phase 
+for (i in 1:nrow(all_ds_HI)) {
+  if (all_ds_HI$total_trials[i] < 25 & all_ds_HI$probe_type_rec[i] == 1) {
+      all_ds_HI$tp_pt[i] = all_ds_HI$phase[i] * all_ds_HI$probe_type_rec[i] + 1
+  } else {
+    all_ds_HI$tp_pt[i] = all_ds_HI$phase[i] * all_ds_HI$probe_type_rec[i] 
+}  
+}
+
+for (i in 1:nrow(all_ds_LO)) {
+  if (all_ds_LO$total_trials[i] < 25 & all_ds_LO$probe_type_rec[i] == 1) {
+      all_ds_LO$tp_pt[i] = all_ds_LO$phase[i] * all_ds_LO$probe_type_rec[i] + 1
+  } else {
+    all_ds_LO$tp_pt[i] = all_ds_LO$phase[i] * all_ds_LO$probe_type_rec[i] 
+}  
+}
+
+
+
+```
+
+Generalized linear models
+
+#Prepare data for GLM
+```{r}
+# prior trimmed data list
+ds$IA_tt_cond = ds$trial_type * ds$condition
+ds$IA_tt_cond_pt = ds$trial_type * ds$condition * ds$probe_type 
+
+dat_list <- list(
+  correct = ds$correct,
+  total_trials = ds$total_trials,
+  subject = ds$sub_idx,
+  trial_type = ds$trial_type,
+  probe_type = ds$probe_type,
+  condition = ds$condition,
+  condition_int = ds$condition_non_rec,
+  trial_type_int = ds$trial_type_non_rec,
+  IA_tt_cond = ds$IA_tt_cond,
+  IA_tt_cond_pt = ds$IA_tt_cond_pt 
+  )
+
+
+# prior trimmed data list - HI performers
+all_ds_HI$IA_tt_cond = all_ds_HI$trial_type * all_ds_HI$condition
+all_ds_HI$IA_tt_cond_pt = all_ds_HI$trial_type * all_ds_HI$condition * all_ds_HI$probe_type 
+
+dat_list_HI <- list(
+  correct = all_ds_HI$correct,
+  total_trials = all_ds_HI$total_trials,
+  subject = all_ds_HI$sub_idx,
+  trial_type = all_ds_HI$trial_type,
+  probe_type = all_ds_HI$probe_type,
+  condition = all_ds_HI$condition,
+  condition_int = all_ds_HI$condition_non_rec,
+  trial_type_int = all_ds_HI$trial_type_non_rec,
+  IA_tt_cond = all_ds_HI$IA_tt_cond,
+  IA_tt_cond_pt = all_ds_HI$IA_tt_cond_pt 
+  )
+
+# prior trimmed data list - LO performers
+all_ds_LO$IA_tt_cond = all_ds_LO$trial_type * all_ds_LO$condition
+all_ds_LO$IA_tt_cond_pt = all_ds_LO$trial_type * all_ds_LO$condition * all_ds_LO$probe_type 
+
+dat_list_LO <- list(
+  correct = all_ds_LO$correct,
+  total_trials = all_ds_LO$total_trials,
+  subject = all_ds_LO$sub_idx,
+  trial_type = all_ds_LO$trial_type,
+  probe_type = all_ds_LO$probe_type,
+  condition = all_ds_LO$condition,
+  condition_int = all_ds_LO$condition_non_rec,
+  trial_type_int = all_ds_LO$trial_type_non_rec,
+  IA_tt_cond = all_ds_LO$IA_tt_cond,
+  IA_tt_cond_pt = all_ds_LO$IA_tt_cond_pt 
+  )
+
+
+```
+
+
+#Multilevel models on transfer learning phase
+```{r}
+
+## single predictor models ##
+
+#varying intercepts model
+model_var_int <- ulam(
+  alist(
+        correct ~ dbinom(total_trials , p),
+        logit(p) <- a_bar + z[subject]*a_sigma,
+        a_bar ~ dnorm(0,1),
+        a_sigma ~ dhalfnorm(0,1),
+        z[subject] ~ dnorm(0,1),
+        #generated quantities
+        gq> vector[subject]:a <<- a_bar + z*a_sigma
+  ) , data=dat_list , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )  
+
+precis( model_var_int, depth = 3)
+
+if (show_trace == 1) {
+traceplot( model_var_int, ask=FALSE  )
+trankplot( model_var_int, ask=FALSE  )
+}
+
+#varying intercepts model, probe type
+model_var_int_pt <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*probe_type,
+        matrix[subject,2]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[2,subject]: z ~ dnorm( 0 , 1 ),
+        vector[2]: a_bar[[1]] ~ dnorm(0,1),
+        vector[2]: a_bar[[2]] ~ dnorm(0,1),
+        vector[2]: sigma ~ dhalfnorm(0,1),
+        cholesky_factor_corr[2]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_var_int_pt, depth = 2)
+
+if (show_trace == 1) {
+traceplot( model_var_int_pt, ask=FALSE  )
+trankplot( model_var_int_pt, ask=FALSE  )
+}
+
+
+#varying intercepts model with trial type, condition, probe type and interaction of trial type x condition
+model_var_int_tt_pt_cond_ttcondIA <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                   (a_bar[3] + a[subject,3])*probe_type + 
+                    bc*condition + bIA_tt_cond*IA_tt_cond,
+        matrix[subject,3]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[3,subject]: z ~ dnorm( 0 , 1 ),
+        vector[3]: a_bar[[1]] ~ dnorm(0,1),
+        vector[3]: a_bar[[2]] ~ dnorm(0,1),
+        vector[3]: a_bar[[3]] ~ dnorm(0,1),
+        vector[3]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[3]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_var_int_tt_pt_cond_ttcondIA, depth = 2)
+
+if (show_trace == 1) {
+traceplot( model_var_int_tt_pt_cond_ttcondIA, ask=FALSE  )
+trankplot( model_var_int_tt_pt_cond_ttcondIA, ask=FALSE  )
+}
+
+#varying intercepts model with trial type, condition, probe type and interaction of trial type x condition and for trial type x condition x probe type IA
+
+model_var_int_full <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                   (a_bar[3] + a[subject,3])*probe_type + 
+                    bc*condition + bIA_tt_cond*IA_tt_cond + bIA_tt_cond_pt*IA_tt_cond_pt,
+        matrix[subject,3]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[3,subject]: z ~ dnorm( 0 , 1 ),
+        vector[3]: a_bar[[1]] ~ dnorm(0,1),
+        vector[3]: a_bar[[2]] ~ dnorm(0,1),
+        vector[3]: a_bar[[3]] ~ dnorm(0,1),
+        vector[3]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        bIA_tt_cond_pt ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[3]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_var_int_full, depth = 2)
+
+if (show_trace == 1) {
+traceplot( model_var_int_full, ask=FALSE  )
+trankplot( model_var_int_full, ask=FALSE  )
+}
+
+#model comparison
+compare(model_var_int, 
+        model_var_int_pt, 
+        model_var_int_tt_pt_cond_ttcondIA, 
+        model_var_int_full, func = WAIC)
+
+```
+
+
+
+
+#Post-hoc GLM for experience and inference separately
+```{r}
+
+# prior trimmed data list
+ds_exp_idx <- ds["probe_type"] == -0.5
+ds_exp <-  ds[ds_exp_idx,] 
+
+dat_list_exp <- list(
+  correct = ds_exp$correct,
+  total_trials = ds_exp$total_trials,
+  subject = ds_exp$sub_idx,
+  trial_type = ds_exp$trial_type,
+  probe_type = ds_exp$probe_type,
+  condition = ds_exp$condition,
+  condition_int = ds_exp$condition_non_rec,
+  trial_type_int = ds_exp$trial_type_non_rec,
+  IA_tt_cond = ds_exp$IA_tt_cond,
+  IA_tt_cond_pt = ds_exp$IA_tt_cond_pt 
+  )
+
+
+#varying intercepts model with trial type, condition, probe type and interaction of trial type x condition
+exp_model_var_int_tt_cond_ttcondIA <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                    bc*condition + bIA_tt_cond*IA_tt_cond,
+        matrix[subject,2]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[2,subject]: z ~ dnorm( 0 , 1 ),
+        vector[2]: a_bar[[1]] ~ dnorm(0,1),
+        vector[2]: a_bar[[2]] ~ dnorm(0,1),
+        vector[2]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[2]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list_exp , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( exp_model_var_int_tt_cond_ttcondIA, depth = 2)
+
+if (show_trace == 1) {
+traceplot( exp_model_var_int_tt_cond_ttcondIA, ask=FALSE  )
+trankplot( exp_model_var_int_tt_cond_ttcondIA, ask=FALSE  )
+}
+
+# inference probes
+
+# prior trimmed data list
+ds_inf_idx <- ds["probe_type"] == 0.5
+ds_inf <-  ds[ds_inf_idx,] 
+
+
+dat_list_inf <- list(
+  correct = ds_inf$correct,
+  total_trials = ds_inf$total_trials,
+  subject = ds_inf$sub_idx,
+  trial_type = ds_inf$trial_type,
+  probe_type = ds_inf$probe_type,
+  condition = ds_inf$condition,
+  condition_int = ds_inf$condition_non_rec,
+  trial_type_int = ds_inf$trial_type_non_rec,
+  IA_tt_cond = ds_inf$IA_tt_cond,
+  IA_tt_cond_pt = ds_inf$IA_tt_cond_pt 
+  )
+
+
+#varying intercepts model with trial type, condition, probe type and interaction of trial type x condition
+inf_model_var_int_tt_cond_ttcondIA <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                    bc*condition + bIA_tt_cond*IA_tt_cond,
+        matrix[subject,2]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[2,subject]: z ~ dnorm( 0 , 1 ),
+        vector[2]: a_bar[[1]] ~ dnorm(0,1),
+        vector[2]: a_bar[[2]] ~ dnorm(0,1),
+        vector[2]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[2]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list_inf , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( inf_model_var_int_tt_cond_ttcondIA, depth = 2)
+
+if (show_trace == 1) {
+traceplot( inf_model_var_int_tt_cond_ttcondIA, ask=FALSE  )
+trankplot( inf_model_var_int_tt_cond_ttcondIA, ask=FALSE  )
+}
+
+```
+
+
+
+#Post-hoc contrasts for IA effects
+```{r}
+
+# experience probes
+
+# prior trimmed data list
+ds_exp_idx <- ds["probe_type"] == -0.5
+ds_exp <-  ds[ds_exp_idx,] 
+
+dat_list_exp <- list(
+  correct = ds_exp$correct,
+  total_trials = ds_exp$total_trials,
+  condition_int = ds_exp$condition_non_rec,
+  trial_type_int = ds_exp$trial_type_non_rec
+  )
+
+model_posthoc_exp <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- bIA_tt_cond[condition_int,trial_type_int],
+        transpars> matrix[condition_int,2]:bIA_tt_cond <-
+                   compose_noncentered( sigma_IA , L_Rho_IA , z_IA ),
+        matrix[2,condition_int]:z_IA ~ normal( 0 , 1 ),
+        cholesky_factor_corr[2]:L_Rho_IA ~ lkj_corr_cholesky( 2 ),
+        vector[2]: sigma_IA ~ dhalfnorm(0,.1),
+        #generated quantities 
+        # compute ordinary correlation matrixes from Cholesky factors
+        gq> matrix[2,2]:Rho_IA <<- Chol_to_Corr(L_Rho_IA)
+  ) , data=dat_list_exp , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_posthoc_exp , depth=3 )
+
+#extract posterior samples from model
+post_posthoc_exp <- extract.samples( model_posthoc_exp ) 
+diff_1_exp <- post_posthoc_exp$bIA_tt_cond[,1,1] - post_posthoc_exp$bIA_tt_cond[,2,1] 
+diff_2_exp <- post_posthoc_exp$bIA_tt_cond[,1,2] - post_posthoc_exp$bIA_tt_cond[,2,2] 
+precis( list( diff_1_exp=diff_1_exp, diff_2_exp=diff_2_exp) )
+
+
+# inference probes
+
+# prior trimmed data list
+ds_inf_idx <- ds["probe_type"] == 0.5
+ds_inf <-  ds[ds_inf_idx,] 
+
+dat_list_inf <- list(
+  correct = ds_inf$correct,
+  total_trials = ds_inf$total_trials,
+  condition_int = ds_inf$condition_non_rec,
+  trial_type_int = ds_inf$trial_type_non_rec
+  )
+
+model_posthoc_inf <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- bIA_tt_cond[condition_int,trial_type_int],
+        transpars> matrix[condition_int,2]:bIA_tt_cond <-
+                   compose_noncentered( sigma_IA , L_Rho_IA , z_IA ),
+        matrix[2,condition_int]:z_IA ~ normal( 0 , 1 ),
+        cholesky_factor_corr[2]:L_Rho_IA ~ lkj_corr_cholesky( 2 ),
+        vector[2]: sigma_IA ~ dhalfnorm(0,.1),
+        #generated quantities 
+        # compute ordinary correlation matrixes from Cholesky factors
+        gq> matrix[2,2]:Rho_IA <<- Chol_to_Corr(L_Rho_IA)
+  ) , data=dat_list_inf , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_posthoc_inf , depth=3 )
+
+#extract posterior samples from model
+post_posthoc_inf <- extract.samples( model_posthoc_inf ) 
+diff_1_inf <- post_posthoc_inf$bIA_tt_cond[,1,1] - post_posthoc_inf$bIA_tt_cond[,2,1] 
+diff_2_inf <- post_posthoc_inf$bIA_tt_cond[,1,2] - post_posthoc_inf$bIA_tt_cond[,2,2] 
+precis( list( diff_1_inf=diff_1_inf, diff_2_inf=diff_2_inf) )
+```
+
+
+#Plot parameter estimates from best-fiting GLM - exp and inf separately
+```{r}
+
+#extract posterior samples from model
+post_cp_trans <- extract.samples( exp_model_var_int_tt_cond_ttcondIA ) 
+post_cp_trans_inf <- extract.samples( inf_model_var_int_tt_cond_ttcondIA ) 
+
+#main effect of trial type
+M_tt <- mean( post_cp_trans$a_bar[,2] )  #posterior mean
+HDI_tt <- HPDI( post_cp_trans$a_bar[,2]  ) #highest posterior density 
+M_tt
+HDI_tt
+
+#main effect of condition
+M_con <- mean( post_cp_trans$bc ) #posterior mean on probability scale
+HDI_con <- HPDI( post_cp_trans$bc ) #highest posterior density on probability scale
+M_con
+HDI_con
+
+#interaction effect of trial type x condition
+M_IA <- mean( post_cp_trans$bIA_tt_cond ) #posterior mean on probability scale
+HDI_IA <- HPDI( post_cp_trans$bIA_tt_cond ) #highest posterior density on probability scale
+M_IA 
+HDI_IA 
+
+
+colors_trans <- c(rgb(251,180,185, maxColorValue = 255), 
+            rgb(247,104,161, maxColorValue = 255), 
+            rgb(197,27,138, maxColorValue = 255),
+            rgb(251,180,185, maxColorValue = 255), 
+            rgb(247,104,161, maxColorValue = 255), 
+            rgb(197,27,138, maxColorValue = 255))
+
+labels_trans <- c("Exp: Probed Size", 
+                  "Exp: Condition", 
+                  "Exp: Probed Size x Condition",
+                  "Inf: Probed Size", 
+                  "Inf: Condition", 
+                  "Inf: Probed Size x Condition")
+
+
+# Plot the density of posterior samples for the parameters of interest
+posterior_samples_trans1 <- as.matrix(post_cp_trans$a_bar[,2])
+posterior_samples_trans2 <- as.matrix(post_cp_trans$bc)
+posterior_samples_trans3 <- as.matrix(post_cp_trans$bIA_tt_cond)
+        
+posterior_samples_trans4 <- as.matrix(post_cp_trans_inf$a_bar[,2])
+posterior_samples_trans5 <- as.matrix(post_cp_trans_inf$bc)
+posterior_samples_trans6 <- as.matrix(post_cp_trans_inf$bIA_tt_cond)
+
+posterior_samples_trans <- cbind(posterior_samples_trans1, 
+                             posterior_samples_trans2, 
+                             posterior_samples_trans3,
+                             posterior_samples_trans4, 
+                             posterior_samples_trans5, 
+                             posterior_samples_trans6)                              
+       
+# convert the matrix of posterior samples to a data frame
+df_posterior_trans <- data.frame(trial_type_exp = posterior_samples_trans[, 1], 
+                           condition_exp = posterior_samples_trans[, 2],
+                           trial_type_condition_IA_exp = posterior_samples_trans[, 3],
+                           trial_type_inf = posterior_samples_trans[, 4], 
+                           condition_inf = posterior_samples_trans[, 5],
+                           trial_type_condition_IA_inf = posterior_samples_trans[, 6])
+
+# # Reshape data for ggplot2
+df_posterior_trans_melt <- reshape2::melt(df_posterior_trans)
+# Add a new column with the desired labels
+df_posterior_trans_melt$labels <- rep(labels_trans, each=nrow(df_posterior_trans_melt)/6)
+
+
+    # Plot with manually assigned subpanel titles
+  p_trans <- ggplot(df_posterior_trans_melt, aes(x=value, fill=variable)) +
+    geom_density(alpha=0.4, stat = "density") +
+    facet_wrap(~ variable, scales="free_y", nrow = 2, 
+               labeller = labeller(variable = setNames(labels_trans, unique(df_posterior_trans_melt[,1])))) +
+    scale_fill_manual(values = colors_trans) +
+    labs(x = "Parameter Estimates", y = "Posterior Density") +
+    theme_bw() +
+    theme(panel.grid.major = element_blank(),
+          panel.grid.minor = element_blank(),
+          legend.position = "bottom",
+          axis.text = element_text(size = 18),
+          axis.title = element_text(size = 20),
+          plot.title = element_text(size = 20, face = "bold"),
+          strip.text = element_text(size = 20),
+          plot.caption = element_text(size = 10, hjust = 0)) +
+    guides(fill="none") +
+    scale_x_continuous(limits = c(-1.5, 1.5), breaks = seq(-1.5, 1.5, by = 0.5)) +
+    geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+    geom_vline(data = df_posterior_trans_melt %>% group_by(variable) %>% summarise(mean_val = mean(value)), 
+               aes(xintercept = mean_val, linetype = "solid"), show.legend = FALSE)
+  
+  
+  
+  
+  
+  show(p_trans)
+
+#Figure 2E
+
+  ggsave(paste(plot_path, "/transfer_model_densities_exp_inf.png", sep = ""), p_trans, dpi = 600, width = 13, height = 6, units = "in")
+
+```
+
+
+
+#Follow-up GLMs for HI and LO performers separately
+```{r}
+#varying intercepts model with trial type, condition, probe type and interaction of trial type x condition
+model_var_int_tt_pt_cond_ttcondIA_HI <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                   (a_bar[3] + a[subject,3])*probe_type + 
+                    bc*condition + bIA_tt_cond*IA_tt_cond,
+        matrix[subject,3]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[3,subject]: z ~ dnorm( 0 , 1 ),
+        vector[3]: a_bar[[1]] ~ dnorm(0,1),
+        vector[3]: a_bar[[2]] ~ dnorm(0,1),
+        vector[3]: a_bar[[3]] ~ dnorm(0,1),
+        vector[3]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[3]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list_HI , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_var_int_tt_pt_cond_ttcondIA_HI, depth = 2)
+
+if (show_trace == 1) {
+traceplot( model_var_int_tt_pt_cond_ttcondIA_HI, ask=FALSE  )
+trankplot( model_var_int_tt_pt_cond_ttcondIA_HI, ask=FALSE  )
+}
+
+#posthoc contrasts
+model_posthoc_overall_HI <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- bIA_tt_cond[condition_int,trial_type_int],
+        transpars> matrix[condition_int,2]:bIA_tt_cond <-
+                   compose_noncentered( sigma_IA , L_Rho_IA , z_IA ),
+        matrix[2,condition_int]:z_IA ~ normal( 0 , 1 ),
+        cholesky_factor_corr[2]:L_Rho_IA ~ lkj_corr_cholesky( 2 ),
+        vector[2]: sigma_IA ~ dhalfnorm(0,.1),
+        #generated quantities 
+        # compute ordinary correlation matrixes from Cholesky factors
+        gq> matrix[2,2]:Rho_IA <<- Chol_to_Corr(L_Rho_IA)
+  ) , data=dat_list_HI , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_posthoc_overall_HI , depth=3 )
+
+#extract posterior samples from model
+post_posthoc_overall_HI <- extract.samples( model_posthoc_overall_HI ) 
+diff_1_all_HI <- post_posthoc_overall_HI$bIA_tt_cond[,1,1] - post_posthoc_overall_HI$bIA_tt_cond[,2,1] 
+diff_2_all_HI <- post_posthoc_overall_HI$bIA_tt_cond[,1,2] - post_posthoc_overall_HI$bIA_tt_cond[,2,2] 
+precis( list( diff_1_all_HI=diff_1_all_HI, diff_2_all_HI=diff_2_all_HI))
+
+
+
+
+
+
+model_var_int_tt_pt_cond_ttcondIA_LO <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- a_bar[1] + a[subject,1] +
+                   (a_bar[2] + a[subject,2])*trial_type +
+                   (a_bar[3] + a[subject,3])*probe_type + 
+                    bc*condition + bIA_tt_cond*IA_tt_cond,
+        matrix[subject,3]: a <- t(diag_pre_multiply( sigma , L_Rho ) * z),
+        matrix[3,subject]: z ~ dnorm( 0 , 1 ),
+        vector[3]: a_bar[[1]] ~ dnorm(0,1),
+        vector[3]: a_bar[[2]] ~ dnorm(0,1),
+        vector[3]: a_bar[[3]] ~ dnorm(0,1),
+        vector[3]: sigma ~ dhalfnorm(0,1),
+        bc ~ dnorm( 0 , 1 ),
+        bIA_tt_cond ~ dnorm( 0 , 1 ),
+        cholesky_factor_corr[3]: L_Rho ~ lkj_corr_cholesky( 2 )
+  ) , data=dat_list_LO , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_var_int_tt_pt_cond_ttcondIA_LO, depth = 2)
+
+if (show_trace == 1) {
+traceplot( model_var_int_tt_pt_cond_ttcondIA_LO, ask=FALSE  )
+trankplot( model_var_int_tt_pt_cond_ttcondIA_LO, ask=FALSE  )
+}
+#posthoc contrasts
+model_posthoc_overall_LO <- ulam(
+  alist(
+        correct ~ dbinom( total_trials , p ) ,
+        logit(p) <- bIA_tt_cond[condition_int,trial_type_int],
+        transpars> matrix[condition_int,2]:bIA_tt_cond <-
+                   compose_noncentered( sigma_IA , L_Rho_IA , z_IA ),
+        matrix[2,condition_int]:z_IA ~ normal( 0 , 1 ),
+        cholesky_factor_corr[2]:L_Rho_IA ~ lkj_corr_cholesky( 2 ),
+        vector[2]: sigma_IA ~ dhalfnorm(0,.1),
+        #generated quantities 
+        # compute ordinary correlation matrixes from Cholesky factors
+        gq> matrix[2,2]:Rho_IA <<- Chol_to_Corr(L_Rho_IA)
+  ) , data=dat_list_LO , chains=4 , iter = iterations, warmup=warmup_samples, cores = 4, log_lik=TRUE )
+
+precis( model_posthoc_overall_LO , depth=3 )
+
+#extract posterior samples from model
+post_posthoc_overall_LO <- extract.samples( model_posthoc_overall_LO ) 
+diff_1_all_LO <- post_posthoc_overall_LO$bIA_tt_cond[,1,1] - post_posthoc_overall_LO$bIA_tt_cond[,2,1] 
+diff_2_all_LO <- post_posthoc_overall_LO$bIA_tt_cond[,1,2] - post_posthoc_overall_LO$bIA_tt_cond[,2,2] 
+precis( list( diff_1_all_LO=diff_1_all_LO, diff_2_all_LO=diff_2_all_LO))
+
+```

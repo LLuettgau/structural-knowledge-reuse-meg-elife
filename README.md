@@ -19,11 +19,9 @@ To run the analyses locally, download the Zenodo archive and place its `data/`
 subfolders alongside this code (`meg/data/`, `behav/data/`), matching the
 folder structure referenced below.
 
-Per-subject raw MEG sensor data and per-subject permutation-level decoding
-outputs are not included even in the Zenodo archive, due to file size
-(~91GB combined) and participant consent/risk of deidentification, but may be
-made available from the corresponding author upon reasonable request
-(lennart.luettgau@gmail.com).
+The Zenodo archive includes the full preprocessed, pseudonymised per-subject
+MEG sensor data (`meg/data/raw/`) underlying every result and figure in the
+paper.
 
 A note on figure numbers: a few scripts contain outdated figure-number references
 in their internal comments/variable names (e.g. "Fig5B"), left over from an earlier
@@ -57,8 +55,7 @@ of the following.
 
 4. RSA — PRE/POST localizer, PCA-weighted (Figure 3C–D)
    1. `RSA_first_lvl.m` (+ `RSA_first_lvl_exp_variance.m`): first-level RSA,
-      generates per-subject RDM data. *Requires the restricted raw MEG data — see
-      Data availability.*
+      generates per-subject RDM data. *Requires `meg/data/raw/` (from the Zenodo archive).*
    2. `RSA_sec_lvl_GLM_clusterbased_Fig3.m`: second-level cluster-based permutation
       GLM; generates the plots underlying Figure 3D. `run_perm_test = 1` computes
       the permutation null distribution online; set to `0` to instead load the
@@ -69,36 +66,36 @@ of the following.
 5. RSA — role-based localizer analysis (Figure 3E)
    1. `RSA_localizer_sensor_roles_first_lvl.m`: first-level cross-set structural
       RSA, using graph-theoretic roles (boundary/intermediate/central).
-      *Requires the restricted raw MEG data.*
+      *Requires `meg/data/raw/` (from the Zenodo archive).*
    2. `RSA_localizer_sensor_role_sec_lvl.m`: second-level stats and plot for
       Figure 3E.
 
 6. Sensor-level RSA, alternative distance metrics (Supplementary Figure 3)
-   1. `RSA_sensor_first_lvl.m`: first-level sensor-space RSA. *Requires the
-      restricted raw MEG data.*
+   1. `RSA_sensor_first_lvl.m`: first-level sensor-space RSA. *Requires
+      `meg/data/raw/` (from the Zenodo archive).*
    2. `RSA_sensor_sec_lvl_GLM_clusterbased.m`: toggle between the L1-norm and
       Euclidean-distance RDM files (`sensor_level_RSA_l1norm.mat` /
       `_euclidean.mat`) to generate the two panels of Supplementary Figure 3.
 
 7. Cross-phase central-node RSA (Supplementary Figure 4)
    1. `RSA_central_node_presentation_similarity.m`: first-level cross-phase
-      similarity estimation for central nodes. *Requires the restricted raw MEG
-      data.*
+      similarity estimation for central nodes. *Requires `meg/data/raw/` (from
+      the Zenodo archive).*
    2. `RSA_central_node_presentation_similarity_clusterbased.m`: second-level
       stats and plot for Supplementary Figure 4.
 
 8. Successor feature decoding (Supplementary Figure 2)
    1. `successor_decoding_first_lvl.m`: per-subject decoding of successor
-      features. *Requires the restricted raw MEG data; takes subject number
-      1–57 as an input argument — ideally run on a cluster, ideally parallelized.*
+      features. *Requires `meg/data/raw/` (from the Zenodo archive); takes
+      subject number 1–57 as an input argument — ideally run on a cluster, ideally parallelized.*
    2. `successor_decoding_sec_lvl_clusterbased_Fig4.m`: group-level statistics and
       plot for Supplementary Figure 2.
 
 9. Dynamical role decoding (Figure 4A–B)
    1. `dynamical_role_decoding_first_lvl.m`: included for documentation purposes
-      only. Requires the restricted raw/preprocessed MEG data (available on
-      request) and an internal OSL/SPM environment setup that is lab-specific and
-      not included in this repository.
+      only. Requires `meg/data/raw/` (from the Zenodo archive) and an internal
+      OSL/SPM environment setup that is lab-specific and not included in this
+      repository.
    2. `dynamical_role_decoding_sec_lvl_clusterbased_Fig5.m`: group-level statistics
       and plot for Figure 4A–B.
 

@@ -13,7 +13,7 @@ This is the code and data supplement for behavioral data preprocessing/plotting
 
 This repository contains code only. All data — preprocessed/summary data needed
 to reproduce every reported statistic and figure, plus a copy of this code for a
-fully self-contained archive — are deposited on Zenodo: https://doi.org/10.5281/zenodo.24711324.
+fully self-contained archive — are deposited on Zenodo: https://doi.org/10.5281/zenodo.24907473.
 
 To run the analyses locally, download the Zenodo archive and place its `data/`
 subfolders alongside this code (`meg/data/`, `behav/data/`), matching the
